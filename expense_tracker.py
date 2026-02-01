@@ -1,78 +1,151 @@
-import tkinter as tk
-from tkinter import messagebox
+import streamlit as st
+import pandas as pd
+from datetime import date
+import os
 
-class ExpenseTracker:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("Expense Tracker (INR)")
-        self.root.geometry("400x400")
+FILE_NAME = "expenses.csv"
 
-        # List to store expenses (each as a tuple: (description, amount))
-        self.expenses = []
-        self.total = 0.0
+CATEGORIES = [
+    "Food",
+    "Travel",
+    "Electric bill",
+    "Home maintenance",
+    "Home loan",
+    "Personal expense",
+    "SIP",
+    "Others"
+]
 
-        # UI Elements
-        self.description_label = tk.Label(root, text="Description:")
-        self.description_label.pack(pady=5)
-        self.description_entry = tk.Entry(root, width=30)
-        self.description_entry.pack(pady=5)
+# ---------- Load or Create Data ----------
+def load_data():
+    if os.path.exists(FILE_NAME):
+        df = pd.read_csv(FILE_NAME)
 
-        self.amount_label = tk.Label(root, text="Amount (₹):")
-        self.amount_label.pack(pady=5)
-        self.amount_entry = tk.Entry(root, width=30)
-        self.amount_entry.pack(pady=5)
+        # ✅ HARD FIX: always convert Date column to datetime
+        df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
 
-        self.add_button = tk.Button(root, text="Add Expense", command=self.add_expense)
-        self.add_button.pack(pady=10)
+        return df
+    else:
+        df = pd.DataFrame(columns=["Date", "Amount", "Category", "Reason"])
+        df.to_csv(FILE_NAME, index=False)
+        return df
 
-        self.total_label = tk.Label(root, text=f"Total: ₹{self.total:.2f}")
-        self.total_label.pack(pady=10)
+def save_data(df):
+    df.to_csv(FILE_NAME, index=False)
 
-        self.expense_listbox = tk.Listbox(root, width=50, height=10)
-        self.expense_listbox.pack(pady=10)
+df = load_data()
 
-        self.delete_button = tk.Button(root, text="Delete Selected", command=self.delete_expense)
-        self.delete_button.pack(pady=5)
+# ---------- UI ----------
+st.set_page_config(page_title="Expense Tracker", layout="wide")
+st.title("💰 Expense Tracker Dashboard")
 
-    def add_expense(self):
-        description = self.description_entry.get().strip()
-        amount_text = self.amount_entry.get().strip()
+# ---------- Add Expense ----------
+st.subheader("➕ Add New Expense")
 
-        if not description or not amount_text:
-            messagebox.showerror("Error", "Please enter both description and amount.")
-            return
+with st.form("add_expense_form", clear_on_submit=True):
+    col1, col2, col3 = st.columns(3)
 
-        try:
-            amount = float(amount_text)
-            if amount <= 0:
-                raise ValueError
-        except ValueError:
-            messagebox.showerror("Error", "Please enter a valid positive amount in ₹.")
-            return
+    with col1:
+        expense_date = st.date_input("Date", date.today())
 
-        # Add to list and update UI
-        self.expenses.append((description, amount))
-        self.expense_listbox.insert(tk.END, f"{description}: ₹{amount:.2f}")
-        self.total += amount
-        self.total_label.config(text=f"Total: ₹{self.total:.2f}")
+    with col2:
+        amount = st.number_input("Amount", min_value=0.0, step=1.0)
 
-        # Clear inputs
-        self.description_entry.delete(0, tk.END)
-        self.amount_entry.delete(0, tk.END)
+    with col3:
+        category = st.selectbox("Category", CATEGORIES)
 
-    def delete_expense(self):
-        selected_index = self.expense_listbox.curselection()
-        if not selected_index:
-            messagebox.showerror("Error", "Please select an expense to delete.")
-            return
+    reason = st.text_input("Reason for Spending")
 
-        index = selected_index[0]
-        _, amount = self.expenses.pop(index)
-        self.expense_listbox.delete(index)
-        self.total -= amount
-        self.total_label.config(text=f"Total: ₹{self.total:.2f}")
+    add_btn = st.form_submit_button("Add Expense")
 
-if __name__ == "__main__":
-    root = tk.Tk()
-    app = ExpenseTracker(root)
-    root.mainloop()
+    if add_btn:
+        if amount > 0:
+            new_row = {
+                "Date": pd.to_datetime(expense_date),  # ✅ force datetime
+                "Amount": amount,
+                "Category": category,
+                "Reason": reason
+            }
+
+            df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
+            save_data(df)
+            st.success("Expense added successfully ✅")
+        else:
+            st.error("Amount must be greater than zero ❌")
+
+# ---------- Filters ----------
+st.subheader("🔍 Filter Expenses")
+
+col1, col2, col3 = st.columns(3)
+
+with col1:
+    if not df.empty:
+        from_date = st.date_input(
+            "From Date", df["Date"].min().date()
+        )
+        to_date = st.date_input(
+            "To Date", df["Date"].max().date()
+        )
+    else:
+        from_date = st.date_input("From Date", date.today())
+        to_date = st.date_input("To Date", date.today())
+
+with col2:
+    filter_categories = st.multiselect(
+        "Select Categories (optional)",
+        CATEGORIES
+    )
+
+with col3:
+    max_amt = int(df["Amount"].max()) if not df.empty else 1000
+    min_amount, max_amount = st.slider(
+        "Amount Range",
+        0,
+        max_amt,
+        (0, max_amt)
+    )
+
+# ---------- Apply Filters ----------
+filtered_df = df.copy()
+
+# Date range filter
+filtered_df = filtered_df[
+    (filtered_df["Date"] >= pd.to_datetime(from_date)) &
+    (filtered_df["Date"] <= pd.to_datetime(to_date))
+]
+
+# Category filter
+if filter_categories:
+    filtered_df = filtered_df[
+        filtered_df["Category"].isin(filter_categories)
+    ]
+
+# Amount filter
+filtered_df = filtered_df[
+    (filtered_df["Amount"] >= min_amount) &
+    (filtered_df["Amount"] <= max_amount)
+]
+
+# ---------- Display Data ----------
+st.subheader("📊 Expense Records")
+st.dataframe(filtered_df, use_container_width=True)
+
+st.markdown(
+    f"### 💵 Total Expense (Filtered): **₹ {filtered_df['Amount'].sum():,.2f}**"
+)
+
+# ---------- Category-wise Summary ----------
+if not filtered_df.empty:
+    st.subheader("📌 Category-wise Summary")
+
+    summary = (
+        filtered_df
+        .groupby("Category")["Amount"]
+        .sum()
+        .reset_index()
+    )
+
+    for _, row in summary.iterrows():
+        st.markdown(
+            f"**{row['Category']} Total : ₹ {row['Amount']:,.2f}**"
+        )
